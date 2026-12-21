@@ -6,10 +6,11 @@ changes live here yet.
 
 Each project's canonical 150–250 word description lives in `.meta/inventory-identifier.md` — plain
 Markdown with a short version + schema header, then `## Description` (150–250 words) and a
-`## Data` section whose fields are `###` subsections. That description is the input to **both** identifiers:
-a deterministic `description_sha256` fingerprint and a locally computed embedding with pinned
-`model@version` and input-text hash. The artifact is self-contained, so both stay reproducible after
-a move. Changes to the description (reword, pivot, model upgrade) and a hand-edited inventory copy
+`## Data` section whose fields are `###` subsections. That description is the input to the
+identifiers: a deterministic `description_sha256` fingerprint and a SimHash-64 `lexical_code`
+similarity code; `semantic_*` fields are reserved for a true local embedding. The artifact is
+self-contained, so both stay reproducible after a move. Changes to the description (reword,
+pivot, model/code upgrade) and a hand-edited inventory copy
 are handled by explicit sync rules in the proposals.
 
 ## Proposals
@@ -25,5 +26,7 @@ are handled by explicit sync rules in the proposals.
 
 Order: identity artifact → inventory projection → skill source of truth → skill/move queue.
 
-Open decisions are recorded in the proposals: which local embedding model/version to pin, how to seed
-the stable `identity`, and the scope/index for projects that leave `~/es`.
+All open decisions are now pinned in the proposals (similarity code vs reserved embedding, identity
+seeding, scope/index, global harness destination). Normalisation and code upgrades are handled by
+`normalization_version` and `lexical_model`, with the code-upgrade event covering the rest — no
+separate upgrade path needs to be designed up front.
