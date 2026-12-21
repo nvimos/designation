@@ -15,8 +15,8 @@ meta-level guidance for working in the repo; do not duplicate spec details here.
 
 ## Pinned decisions (do not re-litigate)
 
-- Embedding model: SimHash-64, `model@version = simhash-64-v1`, 16 hex chars. Stateless,
-  pure Go, no corpus/IDF table.
+- Similarity code: SimHash-64 (`lexical_model = simhash-64-v1`), 16 hex chars in `lexical_code`.
+  Stateless, pure Go, no corpus/IDF table. `semantic_*` is reserved for a true embedding.
 - Identity: `inv-` + 12 hex chars from `crypto/rand`, assigned once. Never regenerated on
   reword/pivot/model upgrade.
 - Normalisation v1: NFC → LF → trim → collapse whitespace → UTF-8, no BOM.
@@ -27,6 +27,12 @@ meta-level guidance for working in the repo; do not duplicate spec details here.
 - Set-and-forget: no interactive prompts in normal flow. Artifact is canonical; inventory
   is a projection. Hand-edited inventory copies are backed up, not queried.
 
+
+## Meta requirement not yet in a proposal
+
+A true local embedding is feasible: bundle model weights plus Go inference (e.g. ONNX), or ship
+a small static word-vector table and average vectors. No hosted API either way. Choose the route
+before filling `semantic_*`; until then `lexical_status: deferred` stays. See the doc-wip note.
 ## Conventions
 
 - Planning artefacts: `openspec/changes/<name>/proposal.md` + `tasks.md`.
@@ -62,8 +68,6 @@ one confirmation when the skill runner lands.
 
 ## Open blocker
 
-`doc-wip/readme.2026-12-21.proposal-options.md` holds the open proposal decisions
-(the three contradictions — hand-edited inventory copy, identity seeding, `deferred`
-status — plus copy-vs-move tiebreak and normalization whitespace class). That file
-must be resolved — options chosen and the proposals/tasks updated to match — before
-any further work in this repo.
+`doc-wip/readme.2026-12-21.proposal-options.md` holds the open proposal decisions. Status: 1 and
+2 chosen and applied; 3 reopened by the naming/embedding pass (now contradiction 4); copy-vs-move
+only partially applied. Options must be chosen and proposals/tasks aligned before further work.
