@@ -1,0 +1,11 @@
+version: 1
+project:
+  name: nvimos-designation
+  description: Local project identity artifacts and the inventory projection.
+context: |
+  Known project roots. The CLI embeds this file at build time and reads every line that
+  starts with "- ~/", so rebuild after a change:
+  - ~/es, the primary scope
+  - ~/ws
+  - ~/gs, ~/ts, ~/ps, ~/ls
+  - ~/os/hold, ~/os/repo, ~/os/repos, ~/os/template, ~/os/idea, ~/os/examples, ~/os/practice, ~/os/maintain

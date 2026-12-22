@@ -1,0 +1,541 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const longText = "A small command line tool that prints the next bus between the village and the city, with tests and a date parser."
+
+// sandbox makes a temp folder the home, so ~/es and all known roots are inside it.
+func sandbox(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("USERPROFILE", dir)
+	t.Setenv("HOME", dir)
+	return dir
+}
+
+func put(t *testing.T, path, text string) {
+	t.Helper()
+	path = expand(path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func get(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(expand(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func tool(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := toolErr(args...)
+	if err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+func toolErr(args ...string) (string, error) {
+	var out bytes.Buffer
+	err := run(args, strings.NewReader("no\n"), &out)
+	return out.String(), err
+}
+
+func load(t *testing.T, folder string) *artifact {
+	t.Helper()
+	a, err := loadArtifact(expand(folder))
+	if err != nil || a == nil {
+		t.Fatalf("%s: artifact %v, error %v", folder, a, err)
+	}
+	return a
+}
+
+func rename(t *testing.T, from, to string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(expand(to)), 0o755)
+	if err := os.Rename(expand(from), expand(to)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNormalise(t *testing.T) {
+	if got := normalise("\ufeff a\u00a0\r\n b\t\u2003c "); got != "a b c" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSimhash(t *testing.T) {
+	a, _ := simhash(longText)
+	b, _ := simhash(strings.Replace(longText, "small", "tiny", 1))
+	c, _ := simhash("Terraform modules that provision a Grafana stack with dashboards and alerting on a local Kubernetes cluster for practice")
+	near, _ := distance(a, b)
+	far, _ := distance(a, c)
+	if near >= far || near > 16 {
+		t.Errorf("near %d, far %d", near, far)
+	}
+	if _, ok := simhash("too short"); ok {
+		t.Error("a short text got a code")
+	}
+}
+
+func TestIDIsRepeatableAndDryRunWritesNothing(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/README.md", "# Bus\n\n"+longText+"\n\n```\ncode here\n```\n")
+	tool(t, "id", "-n", "~/es/bus")
+	if _, err := os.Stat(expand("~/es/bus/.meta")); err == nil {
+		t.Fatal("dry run wrote")
+	}
+	tool(t, "~/es/bus")
+	first := get(t, "~/es/bus/"+artifactRel)
+	if out := tool(t, "id", "~/es/bus"); !strings.Contains(out, "same") {
+		t.Errorf("second run: %s", out)
+	}
+	if get(t, "~/es/bus/"+artifactRel) != first {
+		t.Error("second run changed the artifact")
+	}
+	if a := load(t, "~/es/bus"); a.description != longText || a.source != "extracted" || a.status != "fresh" {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestBundledFlags(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/readme.md", longText)
+	for _, args := range [][]string{{"id", "~/es/bus", "-nv"}, {"-vn", "~/es/bus"}} {
+		if out := tool(t, args...); !strings.Contains(out, "simhash-64-v1") {
+			t.Fatalf("%v: -v had no effect:\n%s", args, out)
+		}
+		if _, err := os.Stat(expand("~/es/bus/.meta")); err == nil {
+			t.Fatalf("%v: -n wrote", args)
+		}
+	}
+	if out, err := toolErr("id", "~/es/bus", "-nx"); err == nil || !strings.Contains(err.Error(), "-x") {
+		t.Fatalf("-nx: %v\n%s", err, out)
+	}
+}
+
+func TestRewordKeepsIdentity(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/README.md", longText)
+	tool(t, "id", "~/es/bus")
+	old := load(t, "~/es/bus")
+	p := "~/es/bus/" + artifactRel
+	put(t, p, strings.Replace(get(t, p), "small command", "tiny command", 1))
+	if out := tool(t, "id", "~/es/bus"); !strings.Contains(out, "reworded") {
+		t.Error(out)
+	}
+	a := load(t, "~/es/bus")
+	if a.identity != old.identity || a.sha == old.sha || a.source != "written" || !slices.Equal(a.aliases, []string{old.sha}) {
+		t.Errorf("%+v", a)
+	}
+	for i := range 8 {
+		put(t, "~/d.txt", strings.Repeat("word ", i+1))
+		tool(t, "id", "-d", expand("~/d.txt"), "~/es/bus")
+	}
+	if a = load(t, "~/es/bus"); len(a.aliases) != maxAliases {
+		t.Errorf("%d aliases", len(a.aliases))
+	}
+	// A written text survives --refresh.
+	tool(t, "id", "--refresh", "~/es/bus")
+	if load(t, "~/es/bus").sha != a.sha {
+		t.Error("refresh replaced a written description")
+	}
+}
+
+func TestCodeUpgradeKeepsIdentityAndHash(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/README.md", longText)
+	tool(t, "id", "~/es/bus")
+	old := load(t, "~/es/bus")
+	p := "~/es/bus/" + artifactRel
+	put(t, p, strings.ReplaceAll(get(t, p), lexicalModel, "simhash-old")+"\n### future_field\n\nkeep me\n")
+	tool(t, "id", "~/es/bus")
+	a := load(t, "~/es/bus")
+	if a.identity != old.identity || a.sha != old.sha || len(a.aliases) != 0 || a.model != lexicalModel || a.lexicalID != old.lexicalID {
+		t.Errorf("%+v", a)
+	}
+	if len(a.extra) != 1 || a.extra[0].body != "keep me" {
+		t.Errorf("unknown field lost: %+v", a.extra)
+	}
+}
+
+func TestStubMoveAndCopy(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/stub/x.bin", "x")
+	tool(t, "id", "~/es/stub")
+	stub := load(t, "~/es/stub")
+	if stub.status != "no-signal" || stub.code != "" {
+		t.Errorf("%+v", stub)
+	}
+	rename(t, "~/es/stub", "~/gs/stub")
+	if out := tool(t, "id", "~/gs/stub"); !strings.Contains(out, "moved") {
+		t.Error(out)
+	}
+	a := load(t, "~/gs/stub")
+	if a.identity != stub.identity || !slices.Equal(a.history, []string{"~/es/stub", "~/gs/stub"}) {
+		t.Errorf("%+v", a)
+	}
+	put(t, "~/ws/dup/"+artifactRel, get(t, "~/gs/stub/"+artifactRel))
+	if out := tool(t, "id", "~/ws/dup"); !strings.Contains(out, "copy") {
+		t.Error(out)
+	}
+	if load(t, "~/ws/dup").identity == stub.identity || load(t, "~/gs/stub").identity != stub.identity {
+		t.Error("the copy must get the new identity, the original keeps its own")
+	}
+}
+
+func TestTwoMovedCopiesConflict(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/a/x", "")
+	tool(t, "id", "~/es/a")
+	text := get(t, "~/es/a/"+artifactRel)
+	put(t, "~/ws/b/"+artifactRel, text)
+	rename(t, "~/es/a", "~/ws/a")
+	if out, err := toolErr("id", "~/ws/a"); err == nil {
+		t.Errorf("no conflict: %s", out)
+	}
+	if get(t, "~/ws/a/"+artifactRel) != text {
+		t.Error("a conflict wrote")
+	}
+}
+
+func TestWorktreeAndGitExclude(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/wt/.git", "gitdir: elsewhere")
+	if out := tool(t, "id", "~/es/wt"); !strings.Contains(out, "worktree") {
+		t.Error(out)
+	}
+	if _, err := os.Stat(expand("~/es/wt/.meta")); err == nil {
+		t.Error("wrote in a worktree")
+	}
+	tool(t, "id", "--force", "~/es/wt")
+	load(t, "~/es/wt")
+	put(t, "~/es/repo/.git/info/exclude", "# mine")
+	tool(t, "id", "~/es/repo")
+	tool(t, "id", "~/es/repo")
+	if got := get(t, "~/es/repo/.git/info/exclude"); got != "# mine\n/.meta/\n" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestBrokenArtifactIsLeftAlone(t *testing.T) {
+	sandbox(t)
+	p := "~/es/a/" + artifactRel
+	put(t, p, "junk")
+	if _, err := toolErr("id", "~/es/a"); err == nil || get(t, p) != "junk" {
+		t.Errorf("error %v", err)
+	}
+}
+
+const inventoryText = "<!-- project-inventory:begin -->\r\n# Inventory\r\n\r\n## Projects\r\n\r\n" +
+	"    keep                 · Stays here   · ★★★★★ · Done.\r\n\r\n" +
+	"### move here\r\n\r\n    ~/ws/other/\r\n\r\n" +
+	"### move to ~/ts\r\n\r\n    bus                  · Bus CLI      · ★★★★☆ · Works.\r\n    rew                  · Rewrite tool · ★★★☆☆ · Works.\r\n\r\n" +
+	"## Move to ~/gs\r\n\r\n    reg2                 · Mod          · ★★☆☆☆ · Research.\r\n    gone                 · Typo         · ★☆☆☆☆ · x\r\n\r\n" +
+	"## Prioritization\r\n\r\n1. **bus**\r\n<!-- project-inventory:end -->\r\n"
+
+func seed(t *testing.T) {
+	t.Helper()
+	sandbox(t)
+	put(t, "~/es/inventory.md", inventoryText)
+	for _, n := range []string{"keep", "bus", "rew", "reg2"} {
+		put(t, "~/es/"+n+"/README.md", longText+" Project "+n+".")
+		put(t, "~/es/"+n+"/data.bin", n)
+	}
+	tool(t, "id", "--all", "~/es")
+}
+
+// outside removes the generated section, which must be all that sync ever changes.
+func outside(t *testing.T, text string) string {
+	t.Helper()
+	b, e := strings.Index(text, beginMark), strings.Index(text, endMark)
+	if b < 0 || e < b {
+		t.Fatalf("no section in %q", text)
+	}
+	return text[:b] + text[e+len(endMark):]
+}
+
+func TestSyncTouchesOnlyItsSection(t *testing.T) {
+	seed(t)
+	tool(t, "sync", "-n", "~/es/inventory.md")
+	if get(t, "~/es/inventory.md") != inventoryText {
+		t.Fatal("dry run wrote")
+	}
+	tool(t, "sync", "~/es/inventory.md")
+	once := get(t, "~/es/inventory.md")
+	if strings.ReplaceAll(outside(t, once), "\r\n", "") != strings.ReplaceAll(inventoryText, "\r\n", "") {
+		t.Error("text outside the section changed")
+	}
+	if strings.Contains(strings.ReplaceAll(once, "\r\n", ""), "\n") {
+		t.Error("mixed line endings")
+	}
+	if load(t, "~/es/bus").syncStale() {
+		t.Error("still stale after sync")
+	}
+	if out := tool(t, "sync", "~/es/inventory.md"); out != "" || get(t, "~/es/inventory.md") != once {
+		t.Errorf("second sync was not a no-op: %s", out)
+	}
+	// A reworded artifact replaces its one entry without a backup.
+	put(t, "~/d.txt", longText+" Now reworded.")
+	tool(t, "id", "-d", "~/d.txt", "~/es/bus")
+	if out := tool(t, "sync", "~/es/inventory.md"); strings.Contains(out, "backup") {
+		t.Error(out)
+	}
+	if got := get(t, "~/es/inventory.md"); strings.Count(got, "### bus <!--") != 1 || !strings.Contains(got, "Now reworded.") {
+		t.Error(got)
+	}
+}
+
+func TestHandEditIsBackedUp(t *testing.T) {
+	seed(t)
+	inv := "~/es/inventory.md"
+	tool(t, "sync", inv)
+	clean := get(t, inv)
+	for range keepBackups + 2 {
+		put(t, inv, strings.Replace(clean, "Project bus.", "My edit.", 1))
+		if out := tool(t, "sync", inv); !strings.Contains(out, "backup") {
+			t.Fatal(out)
+		}
+	}
+	if get(t, inv) != clean {
+		t.Error("not regenerated from the artifact")
+	}
+	baks, _ := filepath.Glob(expand(inv) + ".hand-edit-*.bak")
+	if len(baks) != keepBackups || !strings.Contains(get(t, baks[0]), "My edit.") {
+		t.Errorf("%d backups", len(baks))
+	}
+}
+
+func TestOldNamesAreMigrated(t *testing.T) {
+	seed(t)
+	tool(t, "sync", "~/es/inventory.md")
+	artifact, inventory := get(t, "~/es/bus/"+artifactRel), get(t, "~/es/inventory.md")
+	rename(t, "~/es/bus/"+artifactRel, "~/es/bus/"+oldArtifactRel)
+	old := strings.Replace(inventory, beginMark, oldBeginMark, 1)
+	put(t, "~/es/inventory.md", strings.Replace(old, endMark, oldEndMark, 1))
+
+	tool(t, "sync", "-n", "~/es/inventory.md")
+	if _, err := os.Stat(expand("~/es/bus/" + oldArtifactRel)); err != nil {
+		t.Fatal("a dry run renamed the artifact")
+	}
+	if out := tool(t, "sync", "~/es/inventory.md"); strings.Contains(out, "backup") {
+		t.Fatal("old marks taken for a hand edit:\n" + out)
+	}
+	tool(t, "id", "~/es/bus")
+	if get(t, "~/es/bus/"+artifactRel) != artifact || get(t, "~/es/inventory.md") != inventory {
+		t.Fatal("migration changed more than the names")
+	}
+	if _, err := os.Stat(expand("~/es/bus/" + oldArtifactRel)); err == nil {
+		t.Fatal("the old artifact is still there")
+	}
+}
+
+func TestLostArtifactIsRestored(t *testing.T) {
+	seed(t)
+	tool(t, "sync", "~/es/inventory.md")
+	old := load(t, "~/es/bus")
+	os.RemoveAll(expand("~/es/bus/.meta"))
+	if out := tool(t, "id", "~/es/bus"); !strings.Contains(out, "restored") {
+		t.Error(out)
+	}
+	if a := load(t, "~/es/bus"); a.identity != old.identity || a.sha != old.sha {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestHandMoveKeepsOneEntry(t *testing.T) {
+	seed(t)
+	tool(t, "sync", "~/es/inventory.md")
+	rename(t, "~/es/reg2", "~/gs/reg2")
+	tool(t, "sync", "~/es/inventory.md")
+	got := get(t, "~/es/inventory.md")
+	if strings.Count(got, "### reg2 <!--") != 1 || !strings.Contains(got, "~/gs/reg2 -->") {
+		t.Error(got)
+	}
+	if a := load(t, "~/gs/reg2"); len(a.history) != 2 {
+		t.Errorf("%v", a.history)
+	}
+}
+
+func TestMovesPlanAndDecline(t *testing.T) {
+	seed(t)
+	before := get(t, "~/es/inventory.md")
+	out := tool(t, "moves", "~/es/inventory.md")
+	for _, want := range []string{"move bus", "move rew", "move reg2", "missing gone", "unsupported ~/ws/other/"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if _, err := toolErr("moves", "--apply", "~/es/inventory.md"); err == nil {
+		t.Error("declined, yet no error")
+	}
+	if get(t, "~/es/inventory.md") != before || !isDir(expand("~/es/bus")) {
+		t.Error("something changed")
+	}
+}
+
+func TestMovesSkip(t *testing.T) {
+	seed(t)
+	tool(t, "moves", "--apply", "--yes", "--skip", "bus, REG2", "~/es/inventory.md")
+	if !isDir(expand("~/es/bus")) || !isDir(expand("~/es/reg2")) || !isDir(expand("~/ts/rew")) {
+		t.Error("--skip was not followed")
+	}
+	if _, err := toolErr("moves", "--skip", "typo", "~/es/inventory.md"); err == nil {
+		t.Error("an unknown name in --skip must be an error")
+	}
+}
+
+func TestTwoBlankLinesEndAMoveList(t *testing.T) {
+	inv := &inventory{raw: "## move to ~/ts\r\n\r\n    a · x\r\n\r\n    b · x\r\n\r\n\r\n    c · x\r\n"}
+	if got := parseMoves(inv); len(got) != 3 || got[1].block != "" || got[2].block != "not-queued" {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestInterruptedMoveIsFinished(t *testing.T) {
+	for _, updated := range []bool{false, true} { // did the first run get to the artifact?
+		seed(t)
+		rename(t, "~/es/bus", "~/ts/bus")
+		if updated {
+			tool(t, "id", "~/ts/bus")
+		}
+		if out := tool(t, "moves", "--apply", "--yes", "~/es/inventory.md"); !strings.Contains(out, "finish bus") {
+			t.Errorf("updated %v:\n%s", updated, out)
+		}
+		if got := get(t, "~/es/inventory.md"); strings.Contains(got, "### move to ~/ts") {
+			t.Errorf("updated %v: bus is still queued", updated)
+		}
+		if a := load(t, "~/ts/bus"); len(a.history) != 2 {
+			t.Errorf("%v", a.history)
+		}
+	}
+}
+
+func TestSharedIdentityIsNotMoved(t *testing.T) {
+	seed(t)
+	put(t, "~/ws/dup/"+artifactRel, get(t, "~/es/bus/"+artifactRel))
+	if out := tool(t, "moves", "--apply", "--yes", "~/es/inventory.md"); !strings.Contains(out, "shared-id bus") || !isDir(expand("~/es/bus")) {
+		t.Error(out)
+	}
+}
+
+func TestSmallHandEditsAreBackedUp(t *testing.T) {
+	seed(t)
+	inv := "~/es/inventory.md"
+	tool(t, "sync", inv)
+	clean := get(t, inv)
+	for _, edit := range [][2]string{{"### bus <!--", "### my bus <!--"}, {"~/es/bus -->", "~/es/bux -->"}, {"A small command", "A small\r\n   command"}} {
+		put(t, inv, strings.Replace(clean, edit[0], edit[1], 1))
+		if out := tool(t, "sync", inv); !strings.Contains(out, "backup") || get(t, inv) != clean {
+			t.Errorf("%q: %s", edit[1], out)
+		}
+	}
+}
+
+func TestDrainedGroupsKeepTheRestQueued(t *testing.T) {
+	text := "## move to ~/ts\n\n    a · x\n\n    b · x\n\n    c · x\n\n\n    d · x\n"
+	for _, n := range []string{"a", "b"} {
+		text, _ = markMoved(text, move{name: n, target: "~/ts", line: "    " + n + " · x"}, "\n")
+	}
+	got := parseMoves(&inventory{raw: text})
+	if len(got) != 2 || got[0].name != "c" || got[0].block != "" || got[1].block != "not-queued" {
+		t.Errorf("%+v in\n%s", got, text)
+	}
+}
+
+func TestSharedIdentityOutsideTheRootsIsNotMoved(t *testing.T) {
+	seed(t)
+	put(t, "~/es/inventory.md", strings.Replace(inventoryText, "move to ~/ts", "move to ~/other/place", 1))
+	put(t, "~/other/place/dup/"+artifactRel, get(t, "~/es/bus/"+artifactRel))
+	if out := tool(t, "moves", "--apply", "--yes", "~/es/inventory.md"); !strings.Contains(out, "shared-id bus") || !isDir(expand("~/es/bus")) {
+		t.Error(out)
+	}
+}
+
+func TestMissingRowIsReported(t *testing.T) {
+	if _, ok := markMoved("# nothing\n", move{name: "a", target: "~/ts", line: "    a · x"}, "\n"); ok {
+		t.Error("a missing row was reported as moved")
+	}
+}
+
+func TestMovesApply(t *testing.T) {
+	seed(t)
+	id := load(t, "~/es/bus").identity
+	tool(t, "moves", "--apply", "--yes", "~/es/inventory.md")
+	for _, p := range []string{"~/ts/bus", "~/ts/rew", "~/gs/reg2"} {
+		if get(t, p+"/data.bin") != filepath.Base(p) {
+			t.Errorf("%s: content differs", p)
+		}
+	}
+	if a := load(t, "~/ts/bus"); a.identity != id || len(a.history) != 2 {
+		t.Errorf("%+v", a)
+	}
+	got := get(t, "~/es/inventory.md")
+	for _, line := range strings.Split(inventoryText, "\r\n") { // no row is ever lost
+		if strings.HasPrefix(line, "    ") && strings.Count(got, line+"\r\n") != 1 {
+			t.Errorf("row %q: %d times", line, strings.Count(got, line))
+		}
+	}
+	if strings.Contains(got, "### move to ~/ts") || !strings.Contains(got, "### moved to ~/ts") || !strings.Contains(got, "## Move to ~/gs") {
+		t.Errorf("headings wrong:\n%s", got)
+	}
+	if strings.Count(got, "### bus <!--") != 1 {
+		t.Error("bus is not listed once")
+	}
+	if strings.Count(got, "### moved to ~/ts") != 1 {
+		t.Error("two moved headings")
+	}
+	if out := tool(t, "moves", "~/es/inventory.md"); strings.Contains(out, " move ") {
+		t.Errorf("the queue is not drained:\n%s", out)
+	}
+}
+
+func TestMovesBlocked(t *testing.T) {
+	seed(t)
+	put(t, "~/ts/bus/other.txt", "taken")
+	put(t, "~/es/rew/.git/worktrees/x/gitdir", "y")
+	os.RemoveAll(expand("~/es/reg2/.meta"))
+	out := tool(t, "moves", "--apply", "--yes", "~/es/inventory.md")
+	for _, want := range []string{"exists bus", "worktrees rew", "no-id reg2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	if get(t, "~/ts/bus/other.txt") != "taken" || get(t, "~/es/bus/data.bin") != "bus" || !isDir(expand("~/es/rew")) {
+		t.Error("a blocked move touched files")
+	}
+}
+
+func TestLockedFileStopsTheMove(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("only Windows locks open files")
+	}
+	seed(t)
+	f, err := os.Open(expand("~/es/bus/data.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	out, err := toolErr("moves", "--apply", "--yes", "~/es/inventory.md")
+	if err == nil || !strings.Contains(err.Error(), "was not moved") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if get(t, "~/es/bus/data.bin") != "bus" || !isDir(expand("~/es/rew")) || isDir(expand("~/ts/bus")) {
+		t.Error("the failed move changed files or the queue went on")
+	}
+}

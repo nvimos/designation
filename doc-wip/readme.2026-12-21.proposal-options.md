@@ -2,6 +2,10 @@
 
 Updated 2026-12-21: merged the review-pass findings into the existing decisions below.
 
+Closed 2026-12-22: OP asked the agent to decide what was open. Decided by Opus 5.6, see
+`openspec/changes/local-identity-artifact/decisions.md`: 3 and 4 option A without `deferred`,
+copy-vs-move option 1, whitespace option 1, 5 backups.
+
 ## Confirmed points
 
 - **Descriptions:** agent/skill writes `## Description`; CLI is pure computation over the stored description; either the skill or the agent invokes the CLI. Migration copies the existing `inventory.md` descriptions verbatim.

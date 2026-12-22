@@ -1,0 +1,8 @@
+/bin/
+/.meta/
+# local: builds with ~/ls/go-gnargs instead of the published version
+/go.work
+/go.work.sum
+# working notes about real folders
+/doc-wip/review.*
+/doc-wip/*build-progress*

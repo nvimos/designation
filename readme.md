@@ -1,32 +1,119 @@
-# inventory-identifier
+# nvimos-designation
 
-Planning-only design for giving every project a local identity artifact and making
-`C:\Users\jazzo\es\inventory.md` a projection of those artifacts. No Go code, build files or skill
-changes live here yet.
+desi9nate, or `d9` for short: the nine letters of "designate", after Seven of Nine. Part of
+the nvimos suite; called `inventory-identifier` until 2026-12-22.
 
-Each project's canonical 150–250 word description lives in `.meta/inventory-identifier.md` — plain
-Markdown with a short version + schema header, then `## Description` (150–250 words) and a
-`## Data` section whose fields are `###` subsections. That description is the input to the
-identifiers: a deterministic `description_sha256` fingerprint and a SimHash-64 `lexical_code`
-similarity code; `semantic_*` fields are reserved for a true local embedding. The artifact is
-self-contained, so both stay reproducible after a move. Changes to the description (reword,
-pivot, model/code upgrade) and a hand-edited inventory copy
-are handled by explicit sync rules in the proposals.
+Gives every project folder a stable identity and a description that travel with it when it
+moves, and copies the descriptions into `inventory.md`. A Go command line tool, no
+network, one binary for Windows 11. Besides the standard library it uses only the option
+parser `github.com/tox2ik/go-gnargs`. To build with a local copy of that, make a (git-ignored)
+workspace: `go work init . ../../ls/go-gnargs`.
 
-## Proposals
+## Use
 
-- `openspec/changes/local-identity-artifact/` — artifact format, both identifiers, description-change
-  events and the local Go generator (`go run . <project-folder>`).
-- `openspec/changes/inventory-as-projection/` — inventory.md generated from artifacts, with a
-  `## Descriptions` projection, hash-based sync and hand-move drift detection.
-- `openspec/changes/skill-runner-and-move-queue/` — later: the `project-inventory` skill runs the
-  generator and drains the `### move to ~/...` queue (deferred, no moves executed).
-- `openspec/changes/skill-source-of-truth/` — this project owns the authoritative `project-inventory`
-  skill; "install the skill from this project" copies it into the user's global skill directory.
+    make build                   # bin/d9.exe
+    make install                 # build and copy it to ~/.local/bin
+    d9 id --all ~/es             # identify every project in ~/es
+    d9 scan                      # list all projects with their identities
+    d9 similar ~/es/buss-sjekk   # nearest projects by wording
+    d9 sync ~/es/inventory.md    # copy the descriptions into the inventory
+    d9 moves ~/es/inventory.md   # show what the move lists would do
 
-Order: identity artifact → inventory projection → skill source of truth → skill/move queue.
+`-n` makes `id`, `sync` and `moves` write nothing. `scan`, `similar` and `moves` without
+`--apply` never write. `d9 help` lists all options.
 
-All open decisions are now pinned in the proposals (similarity code vs reserved embedding, identity
-seeding, scope/index, global harness destination). Normalisation and code upgrades are handled by
-`normalization_version` and `lexical_model`, with the code-upgrade event covering the rest — no
-separate upgrade path needs to be designed up front.
+Without a description the tool drafts one from the readme. Your own text is never
+overwritten: use `id -d text.txt <folder>`, or edit `## Description` in the artifact and run
+`id` again.
+
+### Moving
+
+`moves --apply` asks once, then renames one folder at a time and stops at the first problem.
+It never copies, deletes or overwrites a project. If a file inside is open, Windows refuses
+the rename and nothing changes. The tool does not know who refers to a folder by path
+(scripts, skills, installed apps, Python environments): check that first, and leave those
+folders out with `--skip a,b`.
+
+## What it writes
+
+| File | Content |
+|---|---|
+| `<project>/.meta/designation.md` | the artifact: description, identity, older hashes, paths; an `inventory-identifier.md` there is read and renamed |
+| `<project>/.git/info/exclude` | one line, so git does not show `.meta/` |
+| `inventory.md` | the text between its own two marks; `moves --apply` also moves rows from `move to` to `moved to` |
+| `inventory.md.hand-edit-<UTC time>.bak` | a copy, made before a hand edit between the marks is replaced; the last 5 |
+
+## Implementation
+
+The artifact is the source of truth and `inventory.md` holds a copy. Every file is written
+to a temporary file first and then renamed over the old one.
+
+| File | Job |
+|---|---|
+| `main.go` | commands, options, output |
+| `artifact.go` | read, compute and write the artifact |
+| `lexical.go` | normalisation, hashes, SimHash |
+| `extract.go` | draft a description from the docs |
+| `identify.go` | new, moved, copied or lost: which identity a folder gets |
+| `inventory.go` | the `## Descriptions` section and the backups |
+| `moves.go` | read the move lists, check, rename |
+| `roots.go` | the known roots, embedded from `openspec/config.yaml` at build time |
+
+### Algorithms in use
+
+- **Identity: 48 random bits**, as `inv-` and 12 hex digits. It is assigned once and does not
+  depend on the name, path or text, so all three can change.
+- **Description hash: SHA-256** of the normalised text. It tells whether the text changed.
+  Normalised means that every run of Unicode whitespace becomes one space.
+- **Similarity: SimHash, 64 bits.**
+  1. Split the text into lower-case words, drop about 70 common English ones, and keep each
+     word once.
+  2. Hash each word to 64 bits (the first 8 bytes of its SHA-256).
+  3. Each word votes on each of the 64 bits: plus one for a 1, minus one for a 0.
+  4. A bit of the result is 1 where the sum is positive.
+
+  Texts that share many words get codes that differ in few bits (Hamming distance).
+  `similar` prints the share of equal bits: 100% is the same set of words, and about 50% is
+  chance. Under 10 words there is no code.
+- **Moved or copied:** the folder at the last recorded path keeps the identity. If that path
+  still holds it, the other folder is a copy and gets a new identity. If two folders share an
+  identity and neither is at that path, the tool reports a conflict and writes nothing.
+- **Lost artifact:** restored from the entry in `inventory.md`, which records the identity in
+  a comment.
+- **Draft:** the running text of the best document (readme first, to-do lists last), at most
+  250 words. The next document is read only while there are fewer than 40 words.
+
+### Considered, not used
+
+| Alternative | For | Why not |
+|---|---|---|
+| Local embedding model (weights and ONNX inference in Go) | similar meaning | large files and a dependency; may be added later, `semantic_*` is reserved |
+| Word-vector table, averaged over the text | similar meaning, smaller | still a data file to ship and choose |
+| Hosted embedding API | similar meaning | sends private descriptions to a service |
+| TF-IDF | similarity | needs statistics over all projects, so codes change when a project is added |
+| SimHash with word pairs and common words | similarity | the first version; unrelated projects looked alike in the trial |
+| Identity derived from name or purpose | identity | changes on a rename, and equal names collide |
+| Unicode NFC | normalisation | not in Go's standard library |
+| ASCII-only whitespace | normalisation | a no-break space would change the hash |
+| Folder dates | moved or copied | Windows changes them on any write inside, and copies can keep them |
+| Global index of projects | finding moved folders | a second source to keep in step; a look one level into the known roots is enough |
+| Copy, verify, then delete | moves to another drive | deletes project files; such moves are refused |
+
+### Limits
+
+SimHash compares words, not meaning: the same idea in other words looks unrelated. In the
+trial on about 60 projects, unrelated ones scored up to 68% and related ones did not stand
+out, so read anything below about 75% as noise. It finds near-copies, not related projects.
+
+Two spellings of an accented letter (composed and decomposed) give different hashes, since
+NFC is left out.
+
+## Tests
+
+`make test` runs them, with a temporary folder as home. They cover moves with a locked file,
+an interrupted move, and that no inventory row is ever lost.
+
+## Design
+
+`openspec/changes/` holds the four proposals.
+`openspec/changes/local-identity-artifact/decisions.md` lists what a model decided.
