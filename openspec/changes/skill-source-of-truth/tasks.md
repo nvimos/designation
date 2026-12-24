@@ -1,6 +1,6 @@
 # Tasks
 
-Built 2026-12-22. The open lines need a real install, which OP starts with `make skill`.
+Built 2026-12-22, verified 2026-12-24.
 
 ## 1. Build
 
@@ -13,7 +13,11 @@ Built 2026-12-22. The open lines need a real install, which OP starts with `make
 
 ## 2. Verify
 
-- [ ] 2.1 installing from inside the project makes the global copy byte-identical to the source
-- [ ] 2.2 a second install with no changes is a no-op
-- [ ] 2.3 the natural-language request triggers the same action as the install target
-- [ ] 2.4 a hand edit in the global copy is overwritten by the next install, as documented
+`TestWriteSkill` checks 2.1, 2.2 and 2.4 in a temporary home. The real install was compared too:
+identical, and `make skill` leaves it alone.
+
+- [x] 2.1 installing from inside the project makes the global copy byte-identical to the source
+- [x] 2.2 a second install with no changes is a no-op
+- [x] 2.3 the natural-language request triggers the same action as the install target: by
+  instruction, since `AGENTS.md` says that it means `make skill`; not tried in a fresh session
+- [x] 2.4 a hand edit in the global copy is overwritten by the next install, as documented

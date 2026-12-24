@@ -886,12 +886,36 @@ func TestWriteSkill(t *testing.T) {
 	if out := tool(t, "write-skill"); !strings.Contains(out, "installed") || skillVersion(get(t, skillPath)) == 0 {
 		t.Fatal(out)
 	}
+	raw, err := os.ReadFile("skill/project-inventory/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.ReplaceAll(string(raw), "\r\n", "\n") // git may check it out with CRLF
+	if get(t, skillPath) != source {
+		t.Error("the installed skill differs from the source")
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(expand(skillPath), old, old); err != nil {
+		t.Fatal(err)
+	}
 	if out := tool(t, "write-skill"); !strings.Contains(out, "same") || backups() != 0 {
 		t.Error(out)
 	}
-	put(t, skillPath, "---\nname: project-inventory\n---\nmy edit\n")
+	if info, err := os.Stat(expand(skillPath)); err != nil || time.Since(info.ModTime()) < time.Minute {
+		t.Errorf("an unchanged skill was written again: %v", err)
+	}
+	edited := source + "\nmy edit\n" // same version, so only the text tells them apart
+	put(t, skillPath, edited)
+	put(t, "~/.claude/skills/project-inventory/mine.md", "my file")
 	if out := tool(t, "write-skill"); !strings.Contains(out, "updated") || backups() != 1 {
 		t.Error(out)
+	}
+	saved, _ := filepath.Glob(expand(skillPath) + ".*.bak")
+	if get(t, skillPath) != source || len(saved) != 1 || get(t, saved[0]) != edited {
+		t.Error("the hand edit is still installed, or its backup is wrong")
+	}
+	if get(t, "~/.claude/skills/project-inventory/mine.md") != "my file" {
+		t.Error("an unrelated file changed")
 	}
 	newer := skillVersionRe.ReplaceAllString(get(t, skillPath), `  version: "999"`)
 	put(t, skillPath, newer)
