@@ -14,8 +14,10 @@ workspace: `go work init . ../../ls/go-gnargs`.
 With Go, without cloning:
 
     go install github.com/nvimos/designation/cmd/d9@latest
+    d9 write-skill               # optional: the project-inventory skill for Claude Code
 
-From a clone: `make install` builds `d9` and copies it to `~/.local/bin`.
+From a clone: `make install` builds `d9` and copies it to `~/.local/bin`; `make skill` builds it
+and runs `d9 write-skill`.
 
 The folders that `d9 scan` looks in are built in, from `openspec/config.yaml`. The other
 commands take any path.
@@ -68,6 +70,12 @@ the text yourself.
 `-f` refuses a text under 10 words, so an error message is not stored as a description, and
 remarks on one outside 150-250 words.
 
+### The skill
+
+`d9 write-skill` installs the `project-inventory` skill in `~/.claude/skills`, from inside the
+binary. The skill has a version in its header. A different installed copy is backed up beside it
+first; one with a newer version is only replaced with `--force`. `-n` shows what would happen.
+
 ### Moving
 
 `moves --apply` asks once, then renames one folder at a time and stops at the first problem.
@@ -113,6 +121,7 @@ to a temporary file first and then renamed over the old one.
 | `main.go` | commands, options, output |
 | `describe.go` | the prompt for a description and the commands around it |
 | `describe_all.go` | the same for every project in a folder |
+| `skill.go` | install the embedded skill |
 | `artifact.go` | read, compute and write the artifact |
 | `table.go` | write and read aligned tables, wrap text |
 | `lexical.go` | normalisation, hashes, SimHash |

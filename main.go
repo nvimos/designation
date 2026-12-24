@@ -24,6 +24,7 @@ const usage = `d9 (desi9nate) - a stable identity for every project folder
   similar <folder>     list projects with the most similar wording
   sync <inventory.md>  copy the descriptions into the inventory
   moves <inventory.md> show what the "move to" lists would do; --apply does it
+  write-skill          install the project-inventory skill in ~/.claude/skills
 
   -n, --dry-run   write nothing
   -v, --verbose   more detail
@@ -37,7 +38,8 @@ const usage = `d9 (desi9nate) - a stable identity for every project folder
   --refresh       id: draft again from the docs, unless the text was written by hand
   --force         id: also linked worktrees and submodules;
                   id -D: also over an existing description, with --all only
-                  over drafts
+                  over drafts;
+                  write-skill: also over a newer version
   --apply         moves: ask once, then move
   --yes           moves, id --all -D: do not ask
   --skip <a,b>    moves: leave these projects where they are;
@@ -116,7 +118,7 @@ func run(argv []string, in io.Reader, out io.Writer) error {
 		return nil
 	}
 	cmd, rest := words[0], words[1:]
-	if !slices.Contains([]string{"id", "scan", "similar", "sync", "moves"}, cmd) {
+	if !slices.Contains([]string{"id", "scan", "similar", "sync", "moves", "write-skill"}, cmd) {
 		if len(rest) > 0 || !isDir(expand(cmd)) {
 			return fmt.Errorf("unknown command or folder %q, see help", cmd)
 		}
@@ -125,10 +127,15 @@ func run(argv []string, in io.Reader, out io.Writer) error {
 	for i := range rest {
 		rest[i] = expand(rest[i])
 	}
-	if cmd != "scan" && len(rest) == 0 {
+	if cmd != "scan" && cmd != "write-skill" && len(rest) == 0 {
 		return fmt.Errorf("%s needs a path, see help", cmd)
 	}
 	switch cmd {
+	case "write-skill":
+		if len(rest) > 0 {
+			return errors.New("write-skill takes no path")
+		}
+		return c.writeSkill()
 	case "id":
 		return c.id(rest)
 	case "scan":

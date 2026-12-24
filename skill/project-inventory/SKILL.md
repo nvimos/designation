@@ -1,6 +1,8 @@
 ---
 name: project-inventory
 description: Scan a folder of sibling project directories and create or update inventory.md at that same level — next to the projects, never inside one. Every project gets a ~20-character one-line description and an honest 1–5 star completion score with a short rationale, then a short prioritization section. Use this whenever the user wants to tidy, inventory, summarize or rate their projects: "what do I have in this folder", "rate how complete my projects are", "document the state", "prioritize my projects", "update inventory.md", /project-inventory. Trigger even when they never name the file or the skill.
+metadata:
+  version: "1"
 ---
 
 # project-inventory
@@ -92,16 +94,20 @@ Rules:
 ## Identities and descriptions
 
 `d9` (the nvimos-designation project) gives each project a stable identity in
-`.meta/designation.md` and copies the descriptions into `inventory.md`. It is in `~/.local/bin`
-(`make install` in that project puts it there). The commands below are `d9` commands.
+`.meta/designation.md` and copies the descriptions into `inventory.md`. Without it, skip this
+section and say so; https://github.com/nvimos/designation tells how to install it. This skill
+comes from `d9 write-skill`: do not edit the installed copy.
 
-- After writing the inventory, run `id --all <scope>` and then `sync <scope>/inventory.md`.
-- `description_source: extracted` is a machine draft. To write a better one, 150-250 words about
-  what the project is, its purpose, stack and state: `id -d <text file> <folder>`.
+- After writing the inventory, run `d9 id --all <scope>` and then
+  `d9 sync <scope>/inventory.md`.
+- `extracted` in the Identity table means a machine draft, `none` means no text. Write a better one
+  when the user asks: run `d9 id --describe <folder>`, follow the prompt in the printed command
+  yourself instead of running it, and store the text with `d9 id -f <text file> <folder>`. That
+  prompt is the only rule for what a description should be. Never replace a `written` one unasked.
 - Never edit the text between the `designation:begin` and `:end` marks, and keep it when
   updating the inventory, also inside the project-inventory marks. Change the artifact instead.
 - Keep `move to ...` and `moved to ...` sections and their rows exactly as they are.
-- `moves <inventory.md>` shows what the move lists would do. Add `--apply` only when the user asks
+- `d9 moves <inventory.md>` shows what the move lists would do. Add `--apply` only when the user asks
   to move, and never with `--yes` on your own.
 
 ## Reply

@@ -39,8 +39,8 @@ moves: build ## show what the "move to" lists in inv=<inventory.md> would do, mo
 
 ##@ other
 
-skill: ## install the project-inventory skill for all sessions
-	@& tools/install-skill.ps1
+skill: build ## install the project-inventory skill for all sessions
+	@& '$(exe)' write-skill
 
 help: ## this list
 	@Select-String -Path Makefile -Pattern '^##@ (.*)', '^([a-z-]+):.*## (.*)' | ForEach-Object { $$g = $$_.Matches[0].Groups; if ($$_.Line.StartsWith('##@')) { ''; $$g[1].Value } else { '  {0,-8} {1}' -f $$g[1].Value, $$g[2].Value } }

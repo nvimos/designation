@@ -872,3 +872,43 @@ func TestDescriptionLengthIsChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteSkill(t *testing.T) {
+	sandbox(t)
+	backups := func() int {
+		m, _ := filepath.Glob(expand(skillPath) + ".*.bak")
+		return len(m)
+	}
+	tool(t, "write-skill", "-n")
+	if _, err := os.Stat(expand("~/.claude")); err == nil {
+		t.Fatal("a dry run wrote")
+	}
+	if out := tool(t, "write-skill"); !strings.Contains(out, "installed") || skillVersion(get(t, skillPath)) == 0 {
+		t.Fatal(out)
+	}
+	if out := tool(t, "write-skill"); !strings.Contains(out, "same") || backups() != 0 {
+		t.Error(out)
+	}
+	put(t, skillPath, "---\nname: project-inventory\n---\nmy edit\n")
+	if out := tool(t, "write-skill"); !strings.Contains(out, "updated") || backups() != 1 {
+		t.Error(out)
+	}
+	newer := skillVersionRe.ReplaceAllString(get(t, skillPath), `  version: "999"`)
+	put(t, skillPath, newer)
+	if out, err := toolErr("write-skill"); err == nil || get(t, skillPath) != newer {
+		t.Error("a newer skill was replaced: " + out)
+	}
+	tool(t, "write-skill", "--force")
+	if skillVersion(get(t, skillPath)) == 999 {
+		t.Error("--force did not replace the newer skill")
+	}
+}
+
+// When this fails: raise version in the header of SKILL.md, then set both values here.
+func TestSkillVersionIsRaised(t *testing.T) {
+	const version, hash = 1, "e02ea4c67020628b0bbc2070cd7ac79b4df5a5352460fd91c870d85d5a2d00b6"
+	text := strings.ReplaceAll(skillText, "\r\n", "\n")
+	if v := skillVersion(text); v != version || hashHex(text) != hash {
+		t.Errorf("the skill changed: version %d, hash %s", v, hashHex(text))
+	}
+}

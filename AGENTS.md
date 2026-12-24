@@ -55,10 +55,11 @@ before filling the `semantic` row. See the doc-wip note.
 
 ## Skill install
 
-`make skill` is a thin layer over `tools/install-skill.sh` (or `.ps1`). It copies
-`skill/project-inventory/SKILL.md` into `~/.claude/skills/project-inventory/`, creating
-the dir if missing, leaving unrelated files alone, and warning on overwrite. Make is
-assumed installed.
+`d9 write-skill` installs the skill that is embedded in the binary, so nobody needs a clone (OP,
+2026-12-22); `make skill` builds and runs it. "Install the skill from this project" means
+`make skill`. Edit only `skill/project-inventory/SKILL.md`, and raise `version` in its header
+with every change; `TestSkillVersionIsRaised` checks that. What a description should be like
+is said once, in `describe.go`; the skill refers to it.
 
 ## Editing rules
 

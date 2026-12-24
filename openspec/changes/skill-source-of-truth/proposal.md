@@ -1,7 +1,12 @@
 # skill source of truth
 
-Status: Built 2026-12-22, not installed: OP runs `make skill`. A differing global copy is backed up
-beside itself first, without a question (decided by Opus 5.6).
+Status: Built 2026-12-22. A differing global copy is backed up beside itself first, without a
+question (decided by Opus 5.6).
+
+Changed on 2026-12-22 (OP): the skill is embedded in `d9` and has a version, and `d9 write-skill`
+installs it, so a clone is not needed. `make skill` runs that command; the script in `tools/` is
+gone. An installed copy with a newer version is not replaced without `--force` (decided by
+Opus 5.6).
 
 ## Why
 
