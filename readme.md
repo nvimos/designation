@@ -70,6 +70,27 @@ the text yourself.
 `-f` refuses a text under 10 words, so an error message is not stored as a description, and
 remarks on one outside 150-250 words.
 
+### The inventory by an agent
+
+    d9 sync -d <inventory.md>          # print the commands, run nothing
+    d9 sync -D <inventory.md>          # opencode refreshes the table and the priorities
+    d9 sync -D claude <inventory.md>   # the same with claude
+    d9 sync --brief <inventory.md>     # print the prompt that the agent gets
+
+Plain `sync` copies the descriptions and runs no agent. `-D` starts one agent for the whole
+inventory, since stars and priorities compare projects. The agent gets the scale of the skill and
+facts that `d9` collects: descriptions, commit counts, the last commit, file counts, and the present
+rows. It reads no files itself. It returns text; `d9` checks it and puts it in place.
+
+- An inventory that has a table or priorities is refused; `--force` refreshes it. The old file is
+  kept beside it as a backup. Without an inventory, `-D` makes one.
+- An answer is refused when a folder has no row or two, when a row is malformed, or when the
+  priorities would change the structure of the file.
+- Rows in a `move to` list stay as they are. Rows below two blank lines are not in the list, and are
+  refreshed. Rows of folders that are gone are dropped from the table.
+- `-n` only prints the command. `-f <file>` stores an answer you already have; with `-n` it shows the
+  result.
+
 ### The skill
 
 `d9 write-skill` installs the `project-inventory` skill in `~/.claude/skills`, from inside the
@@ -120,6 +141,8 @@ to a temporary file first and then renamed over the old one.
 | `cmd/d9` | the command; everything else is the package in the root |
 | `main.go` | commands, options, output |
 | `describe.go` | the prompt for a description and the commands around it |
+| `refresh.go` | the table and priorities of the inventory: check an answer, put it in place |
+| `brief.go` | the prompt for that, with facts about every folder |
 | `describe_all.go` | the same for every project in a folder |
 | `skill.go` | install the embedded skill |
 | `artifact.go` | read, compute and write the artifact |

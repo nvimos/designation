@@ -23,6 +23,7 @@ const usage = `d9 (desi9nate) - a stable identity for every project folder
   scan [root...]       list projects and their identities (default: all known roots)
   similar <folder>     list projects with the most similar wording
   sync <inventory.md>  copy the descriptions into the inventory
+  sync -D <inventory.md>  let an agent refresh the table, the stars and the priorities
   moves <inventory.md> show what the "move to" lists would do; --apply does it
   write-skill          install the project-inventory skill in ~/.claude/skills
 
@@ -35,6 +36,9 @@ const usage = `d9 (desi9nate) - a stable identity for every project folder
                   with -n only print it; with --all one run per project that has
                   no description, after a question; with -n only list them
   -f, --file <f>  id: use the text in this file as the description ("-" reads stdin)
+                  sync: with -d, -D, -n and -f the same, for the table and the priorities
+                  of the inventory; --force: also when it has them already
+  --brief         sync: print the prompt for that, with facts about every folder
   --refresh       id: draft again from the docs, unless the text was written by hand
   --force         id: also linked worktrees and submodules;
                   id -D: also over an existing description, with --all only
@@ -58,6 +62,7 @@ type cli struct {
 	askAgent bool
 	runAgent bool
 	agent    string // the tool to run
+	brief    bool
 	descFile string
 	skip     string
 }
@@ -78,7 +83,7 @@ var flags = gnargs.Spec{
 	Longs: map[string]gnargs.Arity{
 		"dry-run": gnargs.NoArg, "verbose": gnargs.NoArg, "help": gnargs.NoArg, "refresh": gnargs.NoArg,
 		"force": gnargs.NoArg, "all": gnargs.NoArg, "apply": gnargs.NoArg, "yes": gnargs.NoArg,
-		"describe": gnargs.NoArg, "describe-with": gnargs.RequiredArg, "file": gnargs.RequiredArg, "skip": gnargs.RequiredArg,
+		"brief": gnargs.NoArg, "describe": gnargs.NoArg, "describe-with": gnargs.RequiredArg, "file": gnargs.RequiredArg, "skip": gnargs.RequiredArg,
 	},
 }
 
@@ -106,7 +111,7 @@ func run(argv []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	c := &cli{in: in, out: out, all: res.Bool("all"), apply: res.Bool("apply"), yes: res.Bool("yes"),
-		askAgent: res.Bool("describe")}
+		askAgent: res.Bool("describe"), brief: res.Bool("brief")}
 	c.opt = options{dryRun: res.Bool("dry-run"), verbose: res.Bool("verbose"),
 		force: res.Bool("force"), refresh: res.Bool("refresh")}
 	c.descFile, _ = res.Value("file")
@@ -143,12 +148,7 @@ func run(argv []string, in io.Reader, out io.Writer) error {
 	case "similar":
 		return c.similar(rest)
 	case "sync":
-		for _, p := range rest {
-			if err := syncInventory(p, c.opt, c.line); err != nil {
-				return err
-			}
-		}
-		return nil
+		return c.sync(rest)
 	}
 	if len(rest) > 1 {
 		return errors.New("moves takes one inventory.md")

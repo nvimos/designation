@@ -59,7 +59,8 @@ before filling the `semantic` row. See the doc-wip note.
 2026-12-22); `make skill` builds and runs it. "Install the skill from this project" means
 `make skill`. Edit only `skill/project-inventory/SKILL.md`, and raise `version` in its header
 with every change; `TestSkillVersionIsRaised` checks that. What a description should be like
-is said once, in `describe.go`; the skill refers to it.
+is said once, in `describe.go`; the skill refers to it. The star scale is said once too, in the
+skill; `brief.go` copies that section into its prompt, so keep its heading.
 
 ## Editing rules
 
