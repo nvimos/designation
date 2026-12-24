@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -26,12 +27,21 @@ const usage = `d9 (desi9nate) - a stable identity for every project folder
 
   -n, --dry-run   write nothing
   -v, --verbose   more detail
-  -d <file>       id: use this text as the description ("-" reads stdin)
+  -d, --describe  id: print the prompt and the commands that let an agent write the
+                  description; runs nothing
+  -D, --describe-with [claude|opencode]
+                  id: run that command (default opencode) and store the text;
+                  with -n only print it; with --all one run per project that has
+                  no description, after a question; with -n only list them
+  -f, --file <f>  id: use the text in this file as the description ("-" reads stdin)
   --refresh       id: draft again from the docs, unless the text was written by hand
-  --force         id: also linked worktrees and submodules
+  --force         id: also linked worktrees and submodules;
+                  id -D: also over an existing description, with --all only
+                  over drafts
   --apply         moves: ask once, then move
-  --yes           moves: do not ask
-  --skip <a,b>    moves: leave these projects where they are
+  --yes           moves, id --all -D: do not ask
+  --skip <a,b>    moves: leave these projects where they are;
+                  id --all -D: do not describe these
 
 A folder on its own means id: d9 <folder>
 `
@@ -43,6 +53,9 @@ type cli struct {
 	all      bool
 	apply    bool
 	yes      bool
+	askAgent bool
+	runAgent bool
+	agent    string // the tool to run
 	descFile string
 	skip     string
 }
@@ -56,26 +69,48 @@ func Main() {
 }
 
 var flags = gnargs.Spec{
-	Shorts:    map[byte]gnargs.Arity{'n': gnargs.NoArg, 'v': gnargs.NoArg, 'h': gnargs.NoArg, 'd': gnargs.RequiredArg},
-	ShortLong: map[byte]string{'n': "dry-run", 'v': "verbose", 'h': "help"},
+	Shorts: map[byte]gnargs.Arity{'n': gnargs.NoArg, 'v': gnargs.NoArg, 'h': gnargs.NoArg,
+		'd': gnargs.NoArg, 'D': gnargs.RequiredArg, 'f': gnargs.RequiredArg},
+	ShortLong: map[byte]string{'n': "dry-run", 'v': "verbose", 'h': "help", 'd': "describe",
+		'D': "describe-with", 'f': "file"},
 	Longs: map[string]gnargs.Arity{
 		"dry-run": gnargs.NoArg, "verbose": gnargs.NoArg, "help": gnargs.NoArg, "refresh": gnargs.NoArg,
 		"force": gnargs.NoArg, "all": gnargs.NoArg, "apply": gnargs.NoArg, "yes": gnargs.NoArg,
-		"skip": gnargs.RequiredArg,
+		"describe": gnargs.NoArg, "describe-with": gnargs.RequiredArg, "file": gnargs.RequiredArg, "skip": gnargs.RequiredArg,
 	},
 }
 
+var agentFlagRe = regexp.MustCompile(`^(-[nvd]*D|--describe-(w|wi|wit|with)?)$`)
+
+// fillAgent names the default tool after each -D that has none. gnargs knows no optional
+// values: it would take the next word, be it a folder or an option.
+func fillAgent(argv []string) []string {
+	var out []string
+	for i, w := range argv {
+		if w == "--" {
+			return append(out, argv[i:]...)
+		}
+		out = append(out, w)
+		if agentFlagRe.MatchString(w) && (i+1 == len(argv) || !isAgent(argv[i+1])) {
+			out = append(out, defaultAgent)
+		}
+	}
+	return out
+}
+
 func run(argv []string, in io.Reader, out io.Writer) error {
-	res, err := flags.Parse(argv)
+	res, err := flags.Parse(fillAgent(argv))
 	if err != nil {
 		return err
 	}
-	c := &cli{in: in, out: out, all: res.Bool("all"), apply: res.Bool("apply"), yes: res.Bool("yes")}
+	c := &cli{in: in, out: out, all: res.Bool("all"), apply: res.Bool("apply"), yes: res.Bool("yes"),
+		askAgent: res.Bool("describe")}
 	c.opt = options{dryRun: res.Bool("dry-run"), verbose: res.Bool("verbose"),
 		force: res.Bool("force"), refresh: res.Bool("refresh")}
-	c.descFile, _ = res.Value("d")
+	c.descFile, _ = res.Value("file")
 	c.skip, _ = res.Value("skip")
 	words := res.Args
+	c.agent, c.runAgent = res.Value("describe-with")
 	if len(words) == 0 || words[0] == "help" || res.Help() {
 		fmt.Fprint(out, usage)
 		return nil
@@ -120,6 +155,7 @@ func (c *cli) line(label, what, note string) {
 }
 
 func (c *cli) id(folders []string) error {
+	remark := ""
 	if c.all {
 		var all []string
 		for _, root := range folders {
@@ -130,30 +166,55 @@ func (c *cli) id(folders []string) error {
 		}
 		folders = all
 	}
-	if c.descFile != "" {
+	if (c.askAgent && c.runAgent) || (c.descFile != "" && (c.askAgent || c.runAgent)) {
+		return errors.New("use one of -d, -D and -f")
+	}
+	if c.askAgent {
+		return c.describe(folders)
+	}
+	if c.runAgent {
+		for _, f := range folders {
+			if !isDir(f) {
+				return fmt.Errorf("%s is neither a folder nor a tool (claude, opencode)", filepath.Base(f))
+			}
+		}
+	}
+	if c.runAgent && c.all {
+		return c.describeAll(folders)
+	}
+	if c.skip != "" {
+		return errors.New("--skip goes with moves and with id --all -D")
+	}
+	if c.runAgent && len(folders) != 1 {
+		return errors.New("-D takes exactly one folder, or --all <root>")
+	}
+	if c.runAgent && c.opt.dryRun {
+		return c.printAgent(c.agent, folders[0])
+	}
+	if c.descFile != "" || c.runAgent {
 		if len(folders) != 1 {
-			return errors.New("-d takes exactly one folder")
+			return errors.New("-f takes exactly one folder")
 		}
 		var raw []byte
 		var err error
-		if c.descFile == "-" {
+		switch c.descFile {
+		case "":
+			var text string
+			text, err = c.describeWith(c.agent, folders[0])
+			raw = []byte(text)
+		case "-":
 			raw, err = io.ReadAll(c.in)
-		} else {
+		default:
 			raw, err = os.ReadFile(expand(c.descFile))
 		}
 		if err != nil {
 			return err
 		}
-		if c.opt.description = normalise(string(raw)); c.opt.description == "" {
-			return errors.New("the description is empty")
+		if c.opt.description, remark, err = checkText(string(raw)); err != nil {
+			return err
 		}
 	}
-	roots := []string{}
-	for _, f := range folders {
-		roots = append(roots, filepath.Dir(f))
-	}
-	slices.Sort(roots)
-	ix := buildIndex(slices.Compact(roots)...)
+	ix := indexAround(folders)
 	failed := 0
 	for _, f := range folders {
 		res, err := identify(f, ix, c.opt, true)
@@ -162,18 +223,7 @@ func (c *cli) id(folders []string) error {
 			failed++
 			continue
 		}
-		note := res.note
-		if res.a != nil {
-			note = fmt.Sprintf("%s  %s, %d words", res.a.identity, res.a.source, len(strings.Fields(res.a.description)))
-			if res.note != "" {
-				note += "  " + res.note
-			}
-		}
-		c.line(res.label, filepath.Base(f), note)
-		if c.opt.verbose && res.a != nil {
-			c.line("read", strings.Join(res.read, " "), "")
-			c.line("code", res.a.code, res.a.status+" "+res.a.model)
-		}
+		c.report(res, remark)
 		if c.opt.dryRun && res.a != nil && len(folders) == 1 {
 			fmt.Fprint(c.out, "\n", res.a.render())
 		}
@@ -182,6 +232,41 @@ func (c *cli) id(folders []string) error {
 		return fmt.Errorf("%d of %d failed", failed, len(folders))
 	}
 	return nil
+}
+
+// report prints what happened to one project.
+func (c *cli) report(res result, remark string) {
+	note := res.note
+	if res.a != nil {
+		note = fmt.Sprintf("%s  %s, %d words", res.a.identity, res.a.source, len(strings.Fields(res.a.description)))
+		if res.note != "" {
+			note += "  " + res.note
+		}
+		if remark != "" {
+			note += "  " + remark
+		}
+	}
+	c.line(res.label, filepath.Base(res.folder), note)
+	if c.opt.verbose && res.a != nil {
+		c.line("read", strings.Join(res.read, " "), "")
+		c.line("code", res.a.code, res.a.status+" "+res.a.model)
+	}
+}
+
+// checkText refuses a text that is too short to be a description, such as an error message,
+// and remarks on one outside the goal.
+func checkText(raw string) (text, remark string, err error) {
+	text = normalise(raw)
+	n := len(strings.Fields(text))
+	switch {
+	case n == 0:
+		return "", "", errors.New("the description is empty")
+	case n < minSignalWords:
+		return "", "", fmt.Errorf("%d words is too short for a description, nothing stored: %q", n, text)
+	case n < goalMin || n > goalMax:
+		remark = fmt.Sprintf("the goal is %d-%d words", goalMin, goalMax)
+	}
+	return text, remark, nil
 }
 
 func (c *cli) scan(roots []string) error {

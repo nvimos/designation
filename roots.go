@@ -2,6 +2,7 @@ package designation
 
 import (
 	_ "embed"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -103,4 +104,50 @@ func buildIndex(roots ...string) index {
 		}
 	}
 	return ix
+}
+
+// indexAround also covers the folders that these projects are in.
+func indexAround(folders []string) index {
+	var roots []string
+	for _, f := range folders {
+		roots = append(roots, filepath.Dir(f))
+	}
+	slices.Sort(roots)
+	return buildIndex(slices.Compact(roots)...)
+}
+
+// isEmpty is true when a folder has no file outside .meta and .git, so there is nothing to
+// describe. What cannot be read counts as a file.
+func isEmpty(folder string) bool {
+	empty := true
+	filepath.WalkDir(folder, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && filepath.Dir(path) == folder && (d.Name() == ".meta" || d.Name() == ".git") {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if err != nil || !d.IsDir() {
+			empty = false
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return empty
+}
+
+// holdsWorktrees is true for a folder that is no repository itself and whose subfolders are
+// mostly linked worktrees. An agent would describe the project they belong to.
+func holdsWorktrees(folder string) bool {
+	if _, err := os.Lstat(filepath.Join(folder, ".git")); err == nil {
+		return false
+	}
+	all := projects(folder)
+	linked := 0
+	for _, p := range all {
+		if isWorktree(p) {
+			linked++
+		}
+	}
+	return linked*2 > len(all)
 }

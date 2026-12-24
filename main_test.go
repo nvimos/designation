@@ -2,12 +2,16 @@ package designation
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const longText = "A small command line tool that prints the next bus between the village and the city, with tests and a date parser."
@@ -145,7 +149,7 @@ func TestRewordKeepsIdentity(t *testing.T) {
 	}
 	for i := range 8 {
 		put(t, "~/d.txt", strings.Repeat("word ", i+10))
-		tool(t, "id", "-d", expand("~/d.txt"), "~/es/bus")
+		tool(t, "id", "-f", expand("~/d.txt"), "~/es/bus")
 	}
 	if a = load(t, "~/es/bus"); len(a.aliases) != maxAliases {
 		t.Errorf("%d aliases", len(a.aliases))
@@ -227,7 +231,7 @@ func TestAwkwardDescriptionSurvives(t *testing.T) {
 	}
 	for _, text := range texts {
 		put(t, "~/d.txt", text)
-		tool(t, "id", "-d", expand("~/d.txt"), "~/es/bus")
+		tool(t, "id", "-f", expand("~/d.txt"), "~/es/bus")
 		a := load(t, "~/es/bus")
 		if normalise(a.description) != normalise(text) || descriptionHash(a.description) != a.sha {
 			t.Errorf("%q\n%q", text, a.description)
@@ -358,7 +362,7 @@ func TestSyncTouchesOnlyItsSection(t *testing.T) {
 	}
 	// A reworded artifact replaces its one entry without a backup.
 	put(t, "~/d.txt", longText+" Now reworded.")
-	tool(t, "id", "-d", "~/d.txt", "~/es/bus")
+	tool(t, "id", "-f", "~/d.txt", "~/es/bus")
 	if out := tool(t, "sync", "~/es/inventory.md"); strings.Contains(out, "backup") {
 		t.Error(out)
 	}
@@ -606,13 +610,230 @@ func TestLockedFileStopsTheMove(t *testing.T) {
 	}
 }
 
+func TestDescribePrintsCommandsOnly(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/x", "")
+	for _, flag := range []string{"-d", "--describe"} {
+		out := tool(t, "id", "~/es/bus", flag)
+		folder := filepath.ToSlash(expand("~/es/bus"))
+		if strings.Count(out, "| d9 id -f - '"+folder+"'\n") != 2 || !strings.Contains(out, "claude -p 'Describe") || !strings.Contains(out, "--model opus ") || !strings.Contains(out, "opencode run") {
+			t.Error(out)
+		}
+	}
+	for _, s := range []string{"Ignore doc-wip/ and any work-in-progress documentation.", "Ignore .meta/ and any meta-project files,"} {
+		if !strings.Contains(describePrompt, s) {
+			t.Errorf("the prompt does not say %q", s)
+		}
+	}
+	if strings.ContainsAny(describePrompt, "'\"`$\\\n") {
+		t.Error("the prompt has a character that a shell changes")
+	}
+	if _, err := os.Stat(expand("~/es/bus/.meta")); err == nil {
+		t.Error("--describe wrote")
+	}
+}
+
+func TestDescribeWithRunsWhatIsPrinted(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/x", "")
+	var ran []string
+	answer, fail := strings.Repeat("word ", 160), error(nil)
+	defer func(old func([]string, string) (string, error)) { runAgent = old }(runAgent)
+	runAgent = func(argv []string, _ string) (string, error) {
+		ran = append(ran, strings.Join(argv, " "))
+		return answer, fail
+	}
+	refused := func(runs int, args ...string) {
+		t.Helper()
+		before, had := os.ReadFile(expand("~/es/bus/" + artifactRel))
+		n := len(ran)
+		if out, err := toolErr(args...); err == nil {
+			t.Errorf("%v was accepted: %s", args, out)
+		}
+		after, has := os.ReadFile(expand("~/es/bus/" + artifactRel))
+		if len(ran)-n != runs || !bytes.Equal(before, after) || (had == nil) != (has == nil) {
+			t.Errorf("%v: %d runs, or it wrote", args, len(ran)-n)
+		}
+	}
+	defer func(old func(string) (string, error)) { lookPath = old }(lookPath)
+	installed := ""
+	lookPath = func(name string) (string, error) {
+		if !strings.Contains(installed, name) {
+			return "", os.ErrNotExist
+		}
+		return name, nil
+	}
+	for have, want := range map[string]string{"": "use -f", "claude": "use -D claude"} {
+		installed = have
+		refused(0, "id", "-D", "~/es/bus")
+		if _, err := toolErr("id", "-D", "~/es/bus"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q installed: %v", have, err)
+		}
+	}
+	installed = "claude opencode"
+	printed := tool(t, "id", "-dn", "~/es/bus")
+	one := tool(t, "id", "-n", "-D", "claude", "~/es/bus")
+	if len(ran) != 0 || !strings.HasPrefix(printed, one) || strings.Contains(one, "opencode") {
+		t.Errorf("ran %v, printed %s", ran, one)
+	}
+	const flash, folder = "opencode run -m opencode-go/deepseek-v4.1-flash", "~/es/bus"
+	for want, args := range map[string][][]string{
+		flash:        {{"-n", "-D", folder}, {folder, "-nD"}, {"-nD", folder}, {folder, "-n", "--describe-with"}, {"-nD", "opencode", folder}, {folder, "-D", "-n"}, {folder, "-D", "--force", "-n"}, {"-D", "-n", folder}, {"-n", "-D", "--", folder}},
+		"claude -p ": {{"-nD", "claude", folder}, {folder, "-D", "claude", "--force", "-n"}, {"-n", "-Dclaude", folder}, {"-n", "--describe-with=claude", folder}},
+	} {
+		for _, a := range args {
+			if out := tool(t, append([]string{"id"}, a...)...); !strings.Contains(out, want) || strings.Count(out, "# ") != 1 {
+				t.Errorf("%v: no %q in %s", a, want, out)
+			}
+		}
+	}
+	refused(0, "id", "-D", "nano", "~/es/bus")
+	refused(0, "id", "-D", "claude", "~/es/bus", "~/es")
+	refused(0, "id", "-D", "claude", "-d", "~/es/bus")
+	answer = "Error: no credit"
+	refused(1, "id", "-D", "claude", "~/es/bus")
+	fail = os.ErrDeadlineExceeded
+	refused(1, "id", "-D", "claude", "~/es/bus")
+
+	answer, fail, ran = strings.Repeat("word ", 160), nil, nil
+	tool(t, "id", "-D", "claude", "~/es/bus")
+	if a := load(t, "~/es/bus"); a.source != "written" || len(strings.Fields(a.description)) != 160 {
+		t.Errorf("%+v", a)
+	}
+	if len(ran) != 1 || !strings.Contains(strings.ReplaceAll(printed, "'", ""), ran[0]+" | d9") {
+		t.Errorf("ran something else than was printed: %v", ran)
+	}
+	answer = strings.Repeat("other ", 160)
+	refused(0, "id", "-D", "opencode", "~/es/bus")
+	if _, err := toolErr("id", "-D", "opencode", "~/es/bus"); !strings.Contains(err.Error(), "--force") {
+		t.Error(err)
+	}
+	tool(t, "id", "~/es/bus", "-D", "--force")
+	if a := load(t, "~/es/bus"); !strings.HasPrefix(a.description, "other") || len(a.aliases) != 1 {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestDescribeAll(t *testing.T) {
+	sandbox(t)
+	for _, p := range []string{"a", "b", "c", "d", "e", "f", "private", "drafted", "mine", "linked"} {
+		put(t, "~/es/"+p+"/x", "")
+	}
+	put(t, "~/es/drafted/readme.md", longText)
+	put(t, "~/d.txt", strings.Repeat("mine ", 160))
+	tool(t, "id", "~/es/drafted")
+	tool(t, "id", "-f", "~/d.txt", "~/es/mine")
+	put(t, "~/es/linked/.git", "gitdir: C:/elsewhere/.git/worktrees/linked\n")
+	put(t, "~/es/linked.ws/one/.git", "gitdir: C:/elsewhere/.git/worktrees/one\n")
+	put(t, "~/es/linked.ws/one/main.go", "package main")
+	put(t, "~/es/linked.ws/review.out", "text")
+	put(t, "~/es/hollow/.meta/note", "x")
+	put(t, "~/es/hollow/.git/HEAD", "x")
+	if err := os.MkdirAll(expand("~/es/hollow/src/deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if isEmpty(expand("~/es/a")) || holdsWorktrees(expand("~/es/a")) || !isEmpty(expand("~/es/hollow")) {
+		t.Error("isEmpty or holdsWorktrees is wrong")
+	}
+
+	var mu sync.Mutex
+	var ran []string
+	now, most, broken := 0, 0, ""
+	defer func(old func([]string, string) (string, error)) { runAgent = old }(runAgent)
+	defer func(old func(string) (string, error)) { lookPath = old }(lookPath)
+	lookPath = func(name string) (string, error) { return name, nil }
+	runAgent = func(argv []string, _ string) (string, error) {
+		prompt := argv[len(argv)-1]
+		_, name, _ := strings.Cut(prompt, "/es/")
+		name, _, _ = strings.Cut(name, ".")
+		mu.Lock()
+		ran = append(ran, name)
+		now++
+		most = max(most, now)
+		bad := strings.Contains(broken, name)
+		mu.Unlock()
+		time.Sleep(20 * time.Millisecond)
+		mu.Lock()
+		now--
+		mu.Unlock()
+		if strings.Count(prompt, "/es/") != 1 {
+			t.Errorf("not one project in the prompt: %s", prompt)
+		}
+		if bad {
+			return "", os.ErrPermission
+		}
+		return strings.Repeat(name+" ", 160), nil
+	}
+	sorted := func() string { slices.Sort(ran); return strings.Join(ran, " ") }
+
+	tool(t, "id", "--all", "-D", "-n", "~/es")
+	if _, err := toolErr("id", "--all", "-D", "~/es"); err == nil { // the answer is no
+		t.Error("started without a yes")
+	}
+	if _, err := toolErr("id", "--all", "-D", "--yes", "--skip", "nope", "~/es"); err == nil {
+		t.Error("--skip took an unknown project")
+	}
+	if len(ran) != 0 {
+		t.Fatalf("ran %v", ran)
+	}
+
+	broken = "b"
+	if out, err := toolErr("id", "--all", "-D", "--yes", "--skip", "private", "~/es", "~/es"); err == nil || !strings.Contains(err.Error(), "1 of 6") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if sorted() != "a b c d e f" || most > agentsAtOnce || most < 2 {
+		t.Errorf("ran %v, %d at once", ran, most)
+	}
+	for _, p := range []string{"a", "c", "d", "e", "f"} {
+		if a := load(t, "~/es/"+p); !strings.HasPrefix(a.description, p+" "+p) || a.source != "written" {
+			t.Errorf("%s has the wrong text: %+v", p, a)
+		}
+	}
+
+	// The second run takes only what is left; --force adds the draft, never the written text
+	// or the worktree.
+	broken, ran = "", nil
+	tool(t, "id", "--all", "-D", "--yes", "--skip", "private", "~/es")
+	if sorted() != "b" {
+		t.Errorf("second run: %v", ran)
+	}
+	ran = nil
+	tool(t, "id", "--all", "-D", "--yes", "--force", "~/es")
+	if sorted() != "drafted private" || !strings.HasPrefix(load(t, "~/es/mine").description, "mine") {
+		t.Errorf("--force: %v", ran)
+	}
+	ran = nil
+	if _, err := toolErr("id", "-D", "--force", "~/es/hollow"); err == nil || len(ran) != 0 {
+		t.Errorf("described an empty folder: %v", err)
+	}
+	if _, err := os.Stat(expand("~/es/linked/.meta")); err == nil {
+		t.Error("wrote into a worktree")
+	}
+}
+
+func TestDescribeAllStopsWhenTheToolFails(t *testing.T) {
+	sandbox(t)
+	for i := range 20 {
+		put(t, fmt.Sprintf("~/es/p%d/x", i), "")
+	}
+	defer func(old func([]string, string) (string, error)) { runAgent = old }(runAgent)
+	defer func(old func(string) (string, error)) { lookPath = old }(lookPath)
+	lookPath = func(name string) (string, error) { return name, nil }
+	var runs atomic.Int32
+	runAgent = func([]string, string) (string, error) { runs.Add(1); return "quota is empty", nil }
+	_, err := toolErr("id", "--all", "-D", "--yes", "~/es")
+	if err == nil || !strings.Contains(err.Error(), "not started") || runs.Load() > maxFailures+agentsAtOnce {
+		t.Errorf("%d runs: %v", runs.Load(), err)
+	}
+}
+
 func TestSyncLeavesOutProjectsWithoutText(t *testing.T) {
 	sandbox(t)
 	put(t, "~/es/bus/readme.md", longText)
 	put(t, "~/es/hollow/x.bin", "x")
 	put(t, "~/d.txt", longText)
 	put(t, "~/es/inventory.md", "# Inventory\n")
-	tool(t, "id", "-d", "~/d.txt", "~/es/hollow")
+	tool(t, "id", "-f", "~/d.txt", "~/es/hollow")
 	tool(t, "id", "~/es/bus")
 	tool(t, "sync", "~/es/inventory.md")
 	if got := get(t, "~/es/inventory.md"); !strings.Contains(got, "### hollow <!--") {
@@ -628,5 +849,26 @@ func TestSyncLeavesOutProjectsWithoutText(t *testing.T) {
 	tool(t, "sync", "~/es/inventory.md")
 	if get(t, "~/es/inventory.md") != got {
 		t.Error("the second sync changed the inventory")
+	}
+}
+
+func TestDescriptionLengthIsChecked(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/x", "")
+	store := func(n int) (string, error) {
+		var out strings.Builder
+		err := run([]string{"id", "-f", "-", "~/es/bus"}, strings.NewReader(strings.Repeat("word ", n)), &out)
+		return out.String(), err
+	}
+	if _, err := store(9); err == nil {
+		t.Error("9 words were stored")
+	}
+	if _, err := os.Stat(expand("~/es/bus/.meta")); err == nil {
+		t.Error("a refused text made an artifact")
+	}
+	for n, remark := range map[int]bool{10: true, 149: true, 150: false, 250: false, 251: true} {
+		if out, err := store(n); err != nil || strings.Contains(out, "the goal is") != remark {
+			t.Errorf("%d words: %v %s", n, err, out)
+		}
 	}
 }

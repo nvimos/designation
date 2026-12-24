@@ -27,13 +27,46 @@ commands take any path.
     d9 similar ~/es/buss-sjekk   # nearest projects by wording
     d9 sync ~/es/inventory.md    # copy the descriptions into the inventory
     d9 moves ~/es/inventory.md   # show what the move lists would do
+    d9 id -D ~/es/bus            # let an agent write the description
 
 `-n` makes `id`, `sync` and `moves` write nothing. `scan`, `similar` and `moves` without
 `--apply` never write. `d9 help` lists all options.
 
 Without a description the tool drafts one from the readme. Your own text is never
-overwritten: use `id -d text.txt <folder>`, or edit the text at the top of the
-artifact and run `id` again.
+overwritten: use `id -f text.txt <folder>`, or edit the text at the top of the artifact and
+run `id` again.
+
+### Descriptions by an agent
+
+    d9 id -d <folder>            # print the prompt and the commands, run nothing
+    d9 id -D <folder>            # run the opencode command and store the text
+    d9 id -D claude <folder>     # the same with claude, model opus
+
+`-D` (`--describe-with`) runs exactly what `-d` prints. It refuses a project that already has a
+description, also a drafted one; `--force` replaces it. With `-n` it only prints the command of
+that tool. It gives up after 10 minutes.
+
+    d9 id --all -D -n ~/es       # list the projects that would be described
+    d9 id --all -D ~/es          # list them, ask once, then describe them
+
+With `--all`, the tool runs once per project, 4 at a time, never with several projects in one
+prompt. Each text is stored as soon as it arrives. Projects that have a description are left out,
+so the same command continues after an interruption. Linked worktrees and submodules are always
+left out, and so are folders of worktrees, also with `--force`, which here replaces only drafts.
+An empty folder is never described, with or without `--all`. `--skip a,b` leaves out more, and
+`--yes` drops the question. After 3 failures in a row no new runs start.
+
+To use another model or tool, change a printed command: it pipes the answer into `d9 id -f -`,
+which stores it.
+
+The prompt tells the agent to ignore `doc-wip/`, any other work-in-progress documentation, `.meta/`, and
+meta-project files such as `.github/` or linter rules.
+
+The agent sends the files it reads to its provider. For a folder with private documents, write
+the text yourself.
+
+`-f` refuses a text under 10 words, so an error message is not stored as a description, and
+remarks on one outside 150-250 words.
 
 ### Moving
 
@@ -78,6 +111,8 @@ to a temporary file first and then renamed over the old one.
 |---|---|
 | `cmd/d9` | the command; everything else is the package in the root |
 | `main.go` | commands, options, output |
+| `describe.go` | the prompt for a description and the commands around it |
+| `describe_all.go` | the same for every project in a folder |
 | `artifact.go` | read, compute and write the artifact |
 | `table.go` | write and read aligned tables, wrap text |
 | `lexical.go` | normalisation, hashes, SimHash |
