@@ -156,12 +156,15 @@ func syncInventory(path string, opt options, report func(label, what, note strin
 	handEdited := inv.section != "" && renderEntries(inv.entries) != inv.section
 	var next []entry
 	for _, s := range sources {
+		if normalise(s.a.description) == "" {
+			continue // nothing to copy
+		}
 		next = append(next, entry{s.a.name, s.a.identity, short(s.folder), s.a.description})
 	}
 	for _, e := range inv.entries {
 		sha := descriptionHash(e.body)
 		if s, ok := sources[e.identity]; ok {
-			knownText := sha == s.a.sha || sha == s.a.syncSha
+			knownText := sha == s.a.sha || sameText(sha, s.a.syncSha)
 			knownHead := slices.ContainsFunc(s.a.history, func(p string) bool {
 				return p == e.path && filepath.Base(p) == e.name
 			})
@@ -191,7 +194,7 @@ func syncInventory(path string, opt options, report func(label, what, note strin
 
 	section := strings.ReplaceAll(renderEntries(next), "\n", inv.eol)
 	text := inv.before + beginMark + section + endMark + inv.after
-	if len(next) == 0 {
+	if len(next) == 0 && len(inv.entries) == 0 {
 		text = inv.raw
 	}
 	if text != inv.raw {
@@ -211,7 +214,7 @@ func syncInventory(path string, opt options, report func(label, what, note strin
 	}
 	if !opt.dryRun {
 		for _, s := range sources {
-			if s.a.syncSha != s.a.sha {
+			if s.a.syncStale() {
 				s.a.syncSha = s.a.sha
 				if _, err := saveArtifact(s.folder, s.a); err != nil {
 					return err

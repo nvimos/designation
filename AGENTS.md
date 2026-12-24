@@ -16,8 +16,8 @@ meta-level guidance for working in the repo; do not duplicate spec details here.
 
 - Names (OP, 2026-12-22): project `nvimos-designation`, command `d9`. Until then both were
   `inventory-identifier`; the old artifact name and inventory marks are still read.
-- Similarity code: SimHash-64 (`lexical_model = simhash-64-v1`), 16 hex chars in `lexical_code`.
-  Stateless, pure Go, no corpus/IDF table. `semantic_*` is reserved for a true embedding.
+- Similarity code: SimHash-64 (`simhash-64-v1`), 16 hex chars in the Similarity table.
+  Stateless, pure Go, no corpus/IDF table. Its `semantic` row is reserved for a true embedding.
 - Identity: `inv-` + 12 hex chars from `crypto/rand`, assigned once. Never regenerated on
   reword/pivot/model upgrade.
 - Normalisation v1: collapse Unicode whitespace → trim → UTF-8, no BOM, no NFC.
@@ -36,7 +36,7 @@ Decided by Opus 5.6 on OP's request (2026-12-22), open to change by OP:
 
 A true local embedding is feasible: bundle model weights plus Go inference (e.g. ONNX), or ship
 a small static word-vector table and average vectors. No hosted API either way. Choose the route
-before filling `semantic_*`. See the doc-wip note.
+before filling the `semantic` row. See the doc-wip note.
 
 ## Conventions
 
@@ -49,9 +49,9 @@ before filling `semantic_*`. See the doc-wip note.
   the git-ignored `go.work` uses the local copy, `~/ls/go-gnargs` (OP, 2026-12-22); check with
   `GOWORK=off` that the published version works too.
   Invocation: `go run ./cmd/d9 <project-folder>` with `-n`/`--dry-run` and `-v`/`--verbose`.
-- Artifact path: `.meta/designation.md`. Plain Markdown, `## Description` then
-  `## Data` with `###` subsections. See `local-identity-artifact/proposal.md` for the
-  exact format — do not redefine it here.
+- Artifact path: `.meta/designation.md`. Format `designation v2` (OP, 2026-12-22): the
+  description, then one table per category; see "The artifact" in `readme.md` — do not redefine
+  it here. v1 is still read and is converted by the next write.
 
 ## Skill install
 

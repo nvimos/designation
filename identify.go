@@ -52,7 +52,8 @@ func identify(folder string, ix index, opt options, create bool) (result, error)
 			break
 		}
 		res.label = "new"
-		a = &artifact{identity: mint(ix), history: []string{here}}
+		a = &artifact{identity: mint(ix)}
+		a.startAt(here)
 	default:
 		label, note, err := settlePath(a, folder, ix)
 		if err != nil {
@@ -123,7 +124,7 @@ func mint(ix index) string {
 func settlePath(a *artifact, folder string, ix index) (label, note string, err error) {
 	here := short(folder)
 	if len(a.history) == 0 {
-		a.history = []string{here}
+		a.startAt(here)
 		return "", "", nil
 	}
 	last := a.history[len(a.history)-1]
@@ -131,7 +132,8 @@ func settlePath(a *artifact, folder string, ix index) (label, note string, err e
 		return "", "", nil
 	}
 	if other, _ := loadArtifact(expand(last)); other != nil && other.identity == a.identity {
-		a.identity, a.history = mint(ix), []string{here}
+		a.identity = mint(ix)
+		a.startAt(here)
 		a.aliases, a.syncSha = nil, ""
 		return "copy", "of " + last + ", new identity", nil
 	}
@@ -141,7 +143,7 @@ func settlePath(a *artifact, folder string, ix index) (label, note string, err e
 				errConflict, here, short(p), a.identity, last)
 		}
 	}
-	a.history = append(a.history, here)
+	a.arriveAt(here)
 	return "moved", "from " + last, nil
 }
 

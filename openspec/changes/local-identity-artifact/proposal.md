@@ -73,6 +73,10 @@ tolerated (ignored / defaulted) for forward compatibility.
 
 ### File format
 
+Replaced on 2026-12-22 (OP): the description first, then one table per category, see "The
+artifact" in `readme.md`. `lexical_input_sha256`, `lexical_id` and `sync_stale` are no longer
+stored, since they follow from the rest. Below is the first format, which d9 still reads.
+
 Plain Markdown, not JSON: `.meta/designation.md`. The header states the version and a
 one-line-per-field schema — brief explanations, redundancy is fine, keep it short. The first
 section after the header is `## Description` (level two), then `## Data` (level two) holds each
@@ -195,5 +199,5 @@ no history bloat), `name`, `path_history`, `lexical` (`model`, `input_sha256`, `
 
 - New `.meta/designation.md` in every inventoried project folder; self-contained, so moving a
   project keeps both identifiers reproducible.
-- New Go CLI at `C:\Users\jazzo\ws\inventory-identifier` (no binary checked in).
+- New Go CLI at `C:\Users\jazzo\ws\nvimos-designation` (no binary checked in).
 - Downstream: `inventory-as-projection` reads these artifacts; the skill runner is a separate change.

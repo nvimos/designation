@@ -144,7 +144,7 @@ func TestRewordKeepsIdentity(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 	for i := range 8 {
-		put(t, "~/d.txt", strings.Repeat("word ", i+1))
+		put(t, "~/d.txt", strings.Repeat("word ", i+10))
 		tool(t, "id", "-d", expand("~/d.txt"), "~/es/bus")
 	}
 	if a = load(t, "~/es/bus"); len(a.aliases) != maxAliases {
@@ -163,14 +163,80 @@ func TestCodeUpgradeKeepsIdentityAndHash(t *testing.T) {
 	tool(t, "id", "~/es/bus")
 	old := load(t, "~/es/bus")
 	p := "~/es/bus/" + artifactRel
-	put(t, p, strings.ReplaceAll(get(t, p), lexicalModel, "simhash-old")+"\n### future_field\n\nkeep me\n")
+	put(t, p, strings.ReplaceAll(get(t, p), lexicalModel, "simhash-old")+"\n## Other\n\n| value | field |\n|--|--|\n| keep \\| me | future |\n\n## Mine\n\nmy notes\n")
 	tool(t, "id", "~/es/bus")
 	a := load(t, "~/es/bus")
-	if a.identity != old.identity || a.sha != old.sha || len(a.aliases) != 0 || a.model != lexicalModel || a.lexicalID != old.lexicalID {
+	if a.identity != old.identity || a.sha != old.sha || len(a.aliases) != 0 || a.model != lexicalModel || a.code != old.code {
 		t.Errorf("%+v", a)
 	}
-	if len(a.extra) != 1 || a.extra[0].body != "keep me" {
-		t.Errorf("unknown field lost: %+v", a.extra)
+	if len(a.extra) != 1 || a.extra[0] != (field{"future", "keep | me"}) || a.tail != "## Mine\n\nmy notes" {
+		t.Errorf("unknown field or section lost: %+v %q", a.extra, a.tail)
+	}
+}
+
+// The format until 2026-12-22, as d9 wrote it.
+func v1Text(identity, sha, alias, places string) string {
+	return "# Designation v1\n\nSchema (v1):\n- text\n\n## Description\n\n" + longText + "\n\n## Data\n" +
+		"\n### description_source\n\nwritten\n\n### description_sha256\n\n" + sha + "\n\n### identity\n\n" + identity +
+		"\n\n### aliases\n\n" + alias + "\n\n### name\n\nbus\n\n### path_history\n\n" + places +
+		"\n\n### lexical_model\n\nsimhash-64-v1\n\n### lexical_input_sha256\n\n" + sha + "\n\n### lexical_code\n\n0123456789abcdef" +
+		"\n\n### lexical_id\n\n" + sha + "\n\n### lexical_status\n\nfresh\n\n### sync_last_description_sha\n\n" + alias +
+		"\n\n### sync_stale\n\ntrue\n\n### future\n\ntwo\nlines\n"
+}
+
+func TestV1IsConverted(t *testing.T) {
+	sandbox(t)
+	defer func(old func() string) { today = old }(today)
+	today = func() string { return "2027-01-02" }
+	sha, alias := descriptionHash(longText), descriptionHash("older text")
+	v1 := v1Text("inv-0123456789ab", sha, alias, "~/ts/bus\n~/ws/bus")
+	put(t, "~/es/bus/"+artifactRel, v1)
+	tool(t, "id", "-n", "~/es/bus")
+	tool(t, "scan")
+	if get(t, "~/es/bus/"+artifactRel) != v1 {
+		t.Fatal("a command that only reads converted the file")
+	}
+	tool(t, "id", "~/es/bus")
+	text := get(t, "~/es/bus/"+artifactRel)
+	a := load(t, "~/es/bus")
+	if a.identity != "inv-0123456789ab" || a.sha != sha || a.source != "written" || a.description == "" ||
+		!slices.Equal(a.aliases, []string{alias}) || !slices.Equal(a.since, []string{"", "", "2027-01-02"}) ||
+		!slices.Equal(a.history, []string{"~/ts/bus", "~/ws/bus", "~/es/bus"}) ||
+		!slices.Equal(a.extra, []field{{"future", "two\nlines"}}) || a.syncSha != alias[:12] {
+		t.Errorf("%+v\n%s", a, text)
+	}
+	if !strings.HasPrefix(text, "# bus\n\nA small command") || strings.Count(text, sha) != 1 {
+		t.Error(text)
+	}
+	if out := tool(t, "id", "~/es/bus"); !strings.Contains(out, "same") || get(t, "~/es/bus/"+artifactRel) != text {
+		t.Error("the second run changed the file: " + out)
+	}
+	put(t, "~/es/bus/"+artifactRel, strings.Replace(text, formatName, "designation v3", 1))
+	if out, err := toolErr("id", "~/es/bus"); err == nil {
+		t.Error("a newer format was accepted: " + out)
+	}
+}
+
+func TestAwkwardDescriptionSurvives(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/x", "")
+	texts := []string{
+		"# Title | with bars ## Identity ## Texts " + strings.Repeat("- 1. > ### | a | b | ", 30),
+		strings.Repeat("ordinary words that fill a line ", 9) + "## Identity",
+		strings.Repeat("ø", 200) + " one two three four five six seven eight nine",
+	}
+	for _, text := range texts {
+		put(t, "~/d.txt", text)
+		tool(t, "id", "-d", expand("~/d.txt"), "~/es/bus")
+		a := load(t, "~/es/bus")
+		if normalise(a.description) != normalise(text) || descriptionHash(a.description) != a.sha {
+			t.Errorf("%q\n%q", text, a.description)
+		}
+	}
+	for i, line := range strings.Split(wrap(texts[0], textWidth), "\n") {
+		if i > 0 && blockStart.MatchString(strings.Fields(line)[0]) {
+			t.Errorf("line starts a block: %q", line)
+		}
 	}
 }
 
@@ -537,5 +603,30 @@ func TestLockedFileStopsTheMove(t *testing.T) {
 	}
 	if get(t, "~/es/bus/data.bin") != "bus" || !isDir(expand("~/es/rew")) || isDir(expand("~/ts/bus")) {
 		t.Error("the failed move changed files or the queue went on")
+	}
+}
+
+func TestSyncLeavesOutProjectsWithoutText(t *testing.T) {
+	sandbox(t)
+	put(t, "~/es/bus/readme.md", longText)
+	put(t, "~/es/hollow/x.bin", "x")
+	put(t, "~/d.txt", longText)
+	put(t, "~/es/inventory.md", "# Inventory\n")
+	tool(t, "id", "-d", "~/d.txt", "~/es/hollow")
+	tool(t, "id", "~/es/bus")
+	tool(t, "sync", "~/es/inventory.md")
+	if got := get(t, "~/es/inventory.md"); !strings.Contains(got, "### hollow <!--") {
+		t.Fatal(got)
+	}
+	p := "~/es/hollow/" + artifactRel
+	put(t, p, strings.Replace(get(t, p), wrap(longText, textWidth), "", 1))
+	tool(t, "sync", "~/es/inventory.md")
+	got := get(t, "~/es/inventory.md")
+	if strings.Contains(got, "hollow") || !strings.Contains(got, "### bus <!--") {
+		t.Error(got)
+	}
+	tool(t, "sync", "~/es/inventory.md")
+	if get(t, "~/es/inventory.md") != got {
+		t.Error("the second sync changed the inventory")
 	}
 }

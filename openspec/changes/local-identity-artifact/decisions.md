@@ -8,7 +8,7 @@ older text in a proposal, this file wins.
 
 | # | Topic | Decided by Opus 5.6 | Why |
 |---|---|---|---|
-| 1 | Embedding | SimHash-64 only. `semantic_*` stays reserved in the schema. | OP: the embedding is not important, the hash is enough. |
+| 1 | Embedding | SimHash-64 only. `semantic_*` stays reserved in the schema (a table row since v2). | OP: the embedding is not important, the hash is enough. |
 | 2 | `deferred` | Belongs to `semantic_*` only. `lexical_status` is `fresh`, `stale` or `no-signal`. | The code is always computed together with the text. |
 | 3 | SimHash input | Distinct words without about 70 common English ones. | With common words counted, unrelated projects looked alike in the trial. |
 | 4 | NFC | Dropped from normalisation v1. | Go's standard library has no NFC, and the tool uses nothing else. |

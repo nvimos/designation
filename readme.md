@@ -32,8 +32,8 @@ commands take any path.
 `--apply` never write. `d9 help` lists all options.
 
 Without a description the tool drafts one from the readme. Your own text is never
-overwritten: use `id -d text.txt <folder>`, or edit `## Description` in the artifact and run
-`id` again.
+overwritten: use `id -d text.txt <folder>`, or edit the text at the top of the
+artifact and run `id` again.
 
 ### Moving
 
@@ -52,6 +52,23 @@ folders out with `--skip a,b`.
 | `inventory.md` | the text between its own two marks; `moves --apply` also moves rows from `move to` to `moved to` |
 | `inventory.md.hand-edit-<UTC time>.bak` | a copy, made before a hand edit between the marks is replaced; the last 5 |
 
+### The artifact
+
+`.meta/designation.md` starts with the project's name and its description. That text is the
+only part to edit; `d9` writes the tables below it.
+
+| Table | Columns |
+|---|---|
+| Identity | `identity` never changes; `description` is `written`, `extracted` (drafted from the docs) or `none`; `words`; `format` |
+| Places | where the folder is and was, newest first; `since` is the day `d9` first saw it there, `-` when not recorded |
+| Texts | the SHA-256 of the description, and of the 5 before it |
+| Similarity | the SimHash code: `fresh`, or `no-signal` under 10 words; `semantic` is reserved |
+| Copies | which text `inventory.md` has: `current`, or the first 12 characters of an older hash |
+| Other | only when there are fields this version does not know |
+
+Sections of your own after the tables are kept. The first format, a list of `###` fields, is
+still read; the next `id`, `sync` or move that touches a project converts its file.
+
 ## Implementation
 
 The artifact is the source of truth and `inventory.md` holds a copy. Every file is written
@@ -62,6 +79,7 @@ to a temporary file first and then renamed over the old one.
 | `cmd/d9` | the command; everything else is the package in the root |
 | `main.go` | commands, options, output |
 | `artifact.go` | read, compute and write the artifact |
+| `table.go` | write and read aligned tables, wrap text |
 | `lexical.go` | normalisation, hashes, SimHash |
 | `extract.go` | draft a description from the docs |
 | `identify.go` | new, moved, copied or lost: which identity a folder gets |
