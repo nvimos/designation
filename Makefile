@@ -15,7 +15,7 @@ need-inv = $(if $(strip $(inv)),,$(error inv= is required, e.g. make $@ inv=~/es
 ##@ build
 
 build: ## build bin/d9.exe
-	@go build -trimpath -o $(exe) .
+	@go build -trimpath -o $(exe) ./cmd/d9
 
 test: ## vet and run the tests
 	@go vet ./... && go test -timeout 120s ./...

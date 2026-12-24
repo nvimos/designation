@@ -48,7 +48,7 @@ before filling `semantic_*`. See the doc-wip note.
   2026-12-22), nothing else — no CGO, no network at run time. On OP's machine
   the git-ignored `go.work` uses the local copy, `~/ls/go-gnargs` (OP, 2026-12-22); check with
   `GOWORK=off` that the published version works too.
-  Invocation: `go run . <project-folder>` with `-n`/`--dry-run` and `-v`/`--verbose`.
+  Invocation: `go run ./cmd/d9 <project-folder>` with `-n`/`--dry-run` and `-v`/`--verbose`.
 - Artifact path: `.meta/designation.md`. Plain Markdown, `## Description` then
   `## Data` with `###` subsections. See `local-identity-artifact/proposal.md` for the
   exact format — do not redefine it here.

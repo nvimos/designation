@@ -1,6 +1,6 @@
 // d9 (nvimos-designation) gives every project folder a stable identity and a description that
-// travel with it, and copies the descriptions into inventory.md.
-package main
+// travel with it, and copies the descriptions into inventory.md. The command is cmd/d9.
+package designation
 
 import (
 	"bufio"
@@ -47,7 +47,8 @@ type cli struct {
 	skip     string
 }
 
-func main() {
+// Main runs d9 with the arguments of the process.
+func Main() {
 	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "error", err)
 		os.Exit(1)

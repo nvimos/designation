@@ -1,4 +1,4 @@
-module nvimos-designation
+module github.com/nvimos/designation
 
 go 1.27
 

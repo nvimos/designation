@@ -9,10 +9,19 @@ network, one binary for Windows 11. Besides the standard library it uses only th
 parser `github.com/tox2ik/go-gnargs`. To build with a local copy of that, make a (git-ignored)
 workspace: `go work init . ../../ls/go-gnargs`.
 
+## Install
+
+With Go, without cloning:
+
+    go install github.com/nvimos/designation/cmd/d9@latest
+
+From a clone: `make install` builds `d9` and copies it to `~/.local/bin`.
+
+The folders that `d9 scan` looks in are built in, from `openspec/config.yaml`. The other
+commands take any path.
+
 ## Use
 
-    make build                   # bin/d9.exe
-    make install                 # build and copy it to ~/.local/bin
     d9 id --all ~/es             # identify every project in ~/es
     d9 scan                      # list all projects with their identities
     d9 similar ~/es/buss-sjekk   # nearest projects by wording
@@ -50,6 +59,7 @@ to a temporary file first and then renamed over the old one.
 
 | File | Job |
 |---|---|
+| `cmd/d9` | the command; everything else is the package in the root |
 | `main.go` | commands, options, output |
 | `artifact.go` | read, compute and write the artifact |
 | `lexical.go` | normalisation, hashes, SimHash |
